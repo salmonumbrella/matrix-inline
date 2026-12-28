@@ -425,9 +425,10 @@ Inline’s copy of text sent or edited from Matrix sets the baseline. Only
 later changes in Inline appear as edits.
 
 A failing source event is replayed with backoff rather than skipped, unless
-Matrix permanently refuses the message or edit. Lifting the block doesn't
-normally bring a skipped message back, but a later history sync or resync can.
-A later read can cover a skipped message.
+Matrix permanently refuses the message or edit. `M_FORBIDDEN` counts as
+permanent only if a `whoami` request confirms that the homeserver still accepts
+the sender. Lifting the block doesn't normally bring a skipped message back, but
+a later history sync or resync can. A later read can cover a skipped message.
 
 An update for a message that is no longer in history, or a profile update for a
 user not in durable state, has nothing to project and is acknowledged. So is an

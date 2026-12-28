@@ -413,6 +413,11 @@ raised send level, an oversized message and, for senders not already in the
 room, a removed bridge bot. The bot sends one notice per room to your management
 room, and can repeat it after a restart.
 
+If the homeserver refuses an Inline person everywhere because the appservice
+registration doesn't cover them, their messages and edits wait instead and hold
+up later live events. They arrive once you correct the registration and restart
+the homeserver.
+
 ### Rooms Have Missing Members
 
 - Open the Matrix room again to trigger a membership refresh.
