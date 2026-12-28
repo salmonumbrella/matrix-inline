@@ -55,8 +55,8 @@ func matrixRefusedForGood(ctx context.Context, intent bridgev2.MatrixAPI, err er
 		if !ok {
 			return false
 		}
-		who, err := sender.Matrix().Whoami(ctx)
-		return err == nil && who != nil && who.UserID == intent.GetMXID()
+		_, err = sender.Matrix().Whoami(ctx)
+		return err == nil
 	}
 	// Match mautrix's blockBubblingEventError, plus permanent size limits.
 	return errors.Is(err, mautrix.MNotFound) ||
