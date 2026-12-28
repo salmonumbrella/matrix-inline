@@ -37,19 +37,29 @@ type matrixSendErrorKey struct{}
 // HandleMatrixSendError preserves the reason before mautrix turns a permanent
 // send failure into an ignored event. Leave retries to the sidecar replay.
 func (ic *InlineClient) HandleMatrixSendError(ctx context.Context, sendErr *bridgev2.MatrixSendError) bool {
-	if dst, ok := ctx.Value(matrixSendErrorKey{}).(*error); ok {
-		*dst = sendErr.Err
+	if dst, ok := ctx.Value(matrixSendErrorKey{}).(*bridgev2.MatrixSendError); ok {
+		*dst = *sendErr
 	}
 	return false
 }
 
-func matrixRefusedForGood(err error) bool {
+func matrixRefusedForGood(ctx context.Context, intent bridgev2.MatrixAPI, err error) bool {
 	var mxErr mautrix.RespError
 	if errors.As(err, &mxErr) && mxErr.CanRetry {
 		return false
 	}
+	// A broken registration also produces M_FORBIDDEN. Only skip the
+	// message if the homeserver still accepts the sender outside the room.
+	if errors.Is(err, mautrix.MForbidden) {
+		sender, ok := intent.(appserviceIntent)
+		if !ok {
+			return false
+		}
+		who, err := sender.Matrix().Whoami(ctx)
+		return err == nil && who != nil && who.UserID == intent.GetMXID()
+	}
 	// Match mautrix's blockBubblingEventError, plus permanent size limits.
-	return errors.Is(err, mautrix.MForbidden) || errors.Is(err, mautrix.MNotFound) ||
+	return errors.Is(err, mautrix.MNotFound) ||
 		errors.Is(err, mautrix.MBadJSON) || errors.Is(err, mautrix.MInvalidParam) ||
 		errors.Is(err, mautrix.MBadState) || matrixUploadTooLarge(err)
 }

@@ -4029,7 +4029,7 @@ func (ic *InlineClient) deliverInlineMessage(ctx context.Context, place chatPlac
 	evt.PortalKey = place.key
 	evt.TransactionID, _ = ic.pendingEcho(place, msg)
 	evt.CreatePortal = !place.threaded()
-	var sendErr error
+	var sendErr bridgev2.MatrixSendError
 	var room id.RoomID
 	evt.PreHandleFunc = func(_ context.Context, portal *bridgev2.Portal) { room = portal.MXID }
 	evt.MutateContextFunc = func(ctx context.Context) context.Context {
@@ -4046,7 +4046,8 @@ func (ic *InlineClient) deliverInlineMessage(ctx context.Context, place chatPlac
 	evt.HandleExistingFunc = func(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, existing []*database.Message, data sidecar.MessageRecord) (bridgev2.UpsertResult, error) {
 		res, err := upsert(ctx, portal, intent, existing, data)
 		for _, edit := range res.SubEvents {
-			sendErr = eventHandlingResultError("edit", portal.Internal().HandleRemoteEvent(ctx, ic.UserLogin, edit.GetType(), edit))
+			sendErr.Intent = intent
+			sendErr.Err = eventHandlingResultError("edit", portal.Internal().HandleRemoteEvent(ctx, ic.UserLogin, edit.GetType(), edit))
 		}
 		res.SubEvents = nil
 		return res, err
@@ -4056,12 +4057,12 @@ func (ic *InlineClient) deliverInlineMessage(ctx context.Context, place chatPlac
 	if result.Queued {
 		return result, false
 	}
-	if sendErr != nil {
-		if matrixRefusedForGood(sendErr) {
-			ic.reportRefusedMessage(ctx, room, msg, sendErr)
+	if sendErr.Err != nil {
+		if matrixRefusedForGood(ctx, sendErr.Intent, sendErr.Err) {
+			ic.reportRefusedMessage(ctx, room, msg, sendErr.Err)
 			return bridgev2.EventHandlingResultIgnored, false
 		}
-		return bridgev2.EventHandlingResultFailed.WithError(sendErr), false
+		return bridgev2.EventHandlingResultFailed.WithError(sendErr.Err), false
 	}
 	if !historyDeliveryAccepted(result) || echoPending {
 		return result, echoPending

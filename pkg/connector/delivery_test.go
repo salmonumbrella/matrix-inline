@@ -364,10 +364,11 @@ const refusalRoom = id.RoomID("!room:example.org")
 
 type refusalBridge struct {
 	*threadBridge
-	attempts atomic.Int32
-	canRetry atomic.Bool
-	status   atomic.Int32
-	sent     chan string
+	attempts          atomic.Int32
+	canRetry          atomic.Bool
+	wrongRegistration atomic.Bool
+	status            atomic.Int32
+	sent              chan string
 }
 
 // Use a real ASIntent and SQL state store so mautrix decides whether to
@@ -384,6 +385,18 @@ func newRefusalBridge(t *testing.T, cached event.Membership) *refusalBridge {
 	ctx, must := t.Context(), mustNoError(t)
 	b.storeNamespace, b.sidecarEventGeneration = "fixture", "test"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/_matrix/client/v3/account/whoami" {
+			if r.URL.Query().Get("user_id") != string(ghostID) {
+				t.Errorf("whoami did not impersonate %s", ghostID)
+			}
+			if b.wrongRegistration.Load() {
+				w.WriteHeader(http.StatusForbidden)
+				fmt.Fprint(w, `{"errcode":"M_FORBIDDEN","error":"Application service cannot masquerade as this user"}`)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]id.UserID{"user_id": ghostID})
+			return
+		}
 		rest, isRoom := strings.CutPrefix(r.URL.Path, "/_matrix/client/v3/rooms/")
 		if !isRoom {
 			fmt.Fprint(w, "{}")
@@ -495,27 +508,32 @@ func TestMatrixRefusal(t *testing.T) {
 	msg := textMessage(7, 12, 2000)
 	// New messages use HandleMatrixSendError, while edits return a subevent error.
 	for _, tc := range []struct {
-		name     string
-		message  sidecar.MessageRecord
-		status   int32
-		canRetry bool
+		name              string
+		message           sidecar.MessageRecord
+		status            int32
+		canRetry          bool
+		wrongRegistration bool
 	}{
-		{"message/403", msg, 403, false},
-		{"message/413", msg, 413, false},
-		{"message/retryable 403", msg, 403, true},
-		{"edit/403", edit, 403, false},
-		{"edit/retryable 403", edit, 403, true},
+		{"message/403", msg, 403, false, false},
+		{"message/413", msg, 413, false, false},
+		{"message/retryable 403", msg, 403, true, false},
+		{"edit/403", edit, 403, false, false},
+		{"edit/retryable 403", edit, 403, true, false},
+		{"message/wrong registration", msg, 403, false, true},
+		{"edit/wrong registration", edit, 403, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newRefusalBridge(t, event.MembershipJoin)
 			b.status.Store(tc.status)
 			b.canRetry.Store(tc.canRetry)
+			b.wrongRegistration.Store(tc.wrongRegistration)
+			replay := tc.canRetry || tc.wrongRegistration
 			must := mustNoError(t)
 			err := b.receive(1, tc.message)
-			if n := b.attempts.Load(); n != 1 || (err != nil) != tc.canRetry {
-				t.Fatalf("sent %d times, replay=%t, error=%v", n, tc.canRetry, err)
+			if n := b.attempts.Load(); n != 1 || (err != nil) != replay {
+				t.Fatalf("sent %d times, replay=%t, error=%v", n, replay, err)
 			}
-			if !tc.canRetry {
+			if !replay {
 				b.checkCursor(1)
 				saved, err := b.UserLogin.Bridge.DB.Message.GetFirstPartByID(t.Context(), "42", makeMessageID(7, 11))
 				must(err)
@@ -530,6 +548,7 @@ func TestMatrixRefusal(t *testing.T) {
 			}
 			b.checkCursor(0)
 			b.status.Store(0)
+			b.wrongRegistration.Store(false)
 			must(b.receive(1, tc.message))
 			b.checkCursor(1)
 			if len(b.sent) != 1 || <-b.sent != tc.message.Content.Text {
